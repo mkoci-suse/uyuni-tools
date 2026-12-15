@@ -14,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/uyuni-project/uyuni-tools/shared/kubernetes"
 	"github.com/uyuni-project/uyuni-tools/shared/podman"
 	"github.com/uyuni-project/uyuni-tools/shared/testutils"
 	"github.com/uyuni-project/uyuni-tools/shared/types"
@@ -213,6 +214,66 @@ func TestPodmanUserExec(t *testing.T) {
 	expectedArgs := []string{"exec", "uyuni-server", "su", "-", "postgres", "-c", "'psql' '-c' 'SHOW archive_mode;'"}
 	testutils.AssertEquals(t, "Expected args", expectedArgs, capturedArgs)
 	testutils.AssertEquals(t, "Expected output", "podman output", string(out))
+}
+
+func TestKubectlExecContainerName(t *testing.T) {
+	tests := []struct {
+		name      string
+		container string
+		filter    string
+		expected  string
+	}{
+		{
+			name:      "server filter ignores the podman container name",
+			container: "uyuni-server",
+			filter:    kubernetes.ServerFilter,
+			expected:  kubernetes.ServerApp,
+		},
+		{
+			name:      "server filter without container",
+			container: "",
+			filter:    kubernetes.ServerFilter,
+			expected:  kubernetes.ServerApp,
+		},
+		{
+			name:      "other filter keeps the given container",
+			container: "uyuni-proxy-httpd",
+			filter:    kubernetes.ProxyFilter,
+			expected:  "uyuni-proxy-httpd",
+		},
+		{
+			name:      "other filter without container defaults to uyuni",
+			container: "",
+			filter:    kubernetes.ProxyFilter,
+			expected:  "uyuni",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var capturedCommand string
+			var capturedArgs []string
+
+			setRunnerHandler(t, func(command string, args ...string) ([]byte, error) {
+				capturedCommand = command
+				capturedArgs = args
+				return []byte("kubectl output"), nil
+			})
+
+			cnx := NewConnection("kubectl", tt.container, tt.filter)
+			cnx.command = "kubectl"
+			cnx.podName = "uyuni-0"
+			cnx.namespace = "uyuni-ns"
+
+			out, err := cnx.Exec("ls", "-la")
+
+			testutils.AssertNoError(t, "Exec returned error", err)
+			testutils.AssertEquals(t, "Expected command", "kubectl", capturedCommand)
+			expectedArgs := []string{"exec", "uyuni-0", "-n", "uyuni-ns", "-c", tt.expected, "--", "ls", "-la"}
+			testutils.AssertEquals(t, "Expected args", expectedArgs, capturedArgs)
+			testutils.AssertEquals(t, "Expected output", "kubectl output", string(out))
+		})
+	}
 }
 
 func TestQuoteArgs(t *testing.T) {
